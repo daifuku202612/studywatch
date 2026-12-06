@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>勉強見守りアラーム</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--ink:#1b2430;--sub:#5b6775;--ok:#1f9d55;--warn:#d97706;--ng:#dc2626;--acc:#1d4ed8}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.55 "Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif}
+header{padding:16px 20px 4px}h1{font-size:22px;margin:0}header p{margin:4px 0;color:var(--sub);font-size:13px}
+main{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px;padding:12px 20px 24px;max-width:1280px}
+@media(max-width:820px){main{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--card);border-radius:12px;padding:14px;box-shadow:0 1px 3px #0001}
+.stage{position:relative;background:#000;border-radius:10px;overflow:hidden;aspect-ratio:4/3}
+.stage video,.stage canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;transform:scaleX(-1)}
+#banner{position:absolute;left:0;right:0;top:0;padding:10px;text-align:center;font-weight:700;font-size:20px;color:#fff;display:none}
+.stage.alarm{outline:6px solid var(--ng);animation:fl .7s infinite alternate}
+.stage.alarm #banner{display:block;background:#dc2626d0}
+@keyframes fl{to{outline-color:#fca5a5}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+button,select{font:inherit;min-height:42px;padding:0 14px;border-radius:8px;border:1px solid #c9d1da;background:#fff;cursor:pointer}
+button.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+#msg{color:var(--sub);font-size:13px;margin:8px 0 0;min-height:1.5em}
+.stat{display:grid;grid-template-columns:7em 1fr auto;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid #eef0f3}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;background:#bbb;margin-right:6px;vertical-align:-1px}
+.s-ok .dot{background:var(--ok)}.s-warn .dot{background:var(--warn)}.s-ng .dot{background:var(--ng)}
+.val{font-variant-numeric:tabular-nums;color:var(--sub);font-size:13px;text-align:right}
+h2{font-size:15px;margin:16px 0 6px}
+.set{display:grid;grid-template-columns:minmax(0,1fr) 4.5em;gap:2px 8px;align-items:center;margin:6px 0}
+.set label{font-size:13px}.set output{font-size:13px;text-align:right;font-variant-numeric:tabular-nums}
+.set input[type=range]{grid-column:1/-1;width:100%}
+.chk{display:flex;gap:8px;align-items:center;font-size:13px;margin:6px 0}
+.sum{display:flex;gap:16px;font-size:14px}.sum b{font-size:20px;font-variant-numeric:tabular-nums}
+#log{list-style:none;padding:0;margin:0;max-height:200px;overflow:auto;font-size:13px}
+#log li{padding:3px 0;border-bottom:1px dashed #e5e7eb}
+details{font-size:13px;color:var(--sub);margin-top:12px}
+</style>
+</head>
+<body>
+<header>
+  <h1>勉強見守りアラーム</h1>
+  <p>映像はこのPCの中だけで処理し、どこにも送信・保存しません。この画面を前面に出したままにしてください（タブを隠すと判定が止まります）。</p>
+</header>
+<main>
+<section class="card">
+  <div class="stage" id="stage">
+    <video id="v" playsinline muted></video>
+    <canvas id="c"></canvas>
+    <div id="banner">勉強にもどろう！</div>
+  </div>
+  <div class="ctrl">
+    <select id="camSel" aria-label="カメラ"><option value="">カメラ（既定）</option></select>
+    <button id="bStart" class="pri">① カメラ開始</button>
+    <button id="bCalib" disabled>② 勉強姿勢を記録</button>
+    <button id="bRun" disabled>③ 見守り開始</button>
+    <button id="bPause" disabled>5分休憩</button>
+  </div>
+  <p id="msg">①を押すとAIモデル（約10MB）を読み込み、カメラの使用許可を求めます。</p>
+</section>
+
+<section class="card">
+  <div class="stat" id="stHand"><span><span class="dot"></span>手の動き</span><span class="why"></span><span class="val"></span></div>
+  <div class="stat" id="stHead"><span><span class="dot"></span>顔の向き</span><span class="why"></span><span class="val"></span></div>
+  <div class="stat" id="stGaze"><span><span class="dot"></span>視線</span><span class="why"></span><span class="val"></span></div>
+  <div class="stat" id="stFace"><span><span class="dot"></span>顔の検出</span><span class="why"></span><span class="val"></span></div>
+
+  <h2>今回の記録</h2>
+  <div class="sum"><span>集中時間 <b id="sFocus">0:00</b></span><span>アラーム <b id="sCount">0</b> 回</span></div>
+  <ul id="log"></ul>
+
+  <h2>設定</h2>
+  <div class="set"><label for="handSec">手が止まってから鳴るまで</label><output id="o-handSec"></output><input type="range" id="handSec" min="5" max="120" step="5"></div>
+  <div class="set"><label for="handThr">「動いている」とみなす最小の動き</label><output id="o-handThr"></output><input type="range" id="handThr" min="0.02" max="0.5" step="0.01"></div>
+  <div class="set"><label for="headDeg">顔の向きの許容ずれ（度）</label><output id="o-headDeg"></output><input type="range" id="headDeg" min="5" max="45" step="1"></div>
+  <div class="set"><label for="gazeThr">視線の許容ずれ</label><output id="o-gazeThr"></output><input type="range" id="gazeThr" min="0.1" max="1" step="0.05"></div>
+  <div class="set"><label for="faceSec">顔・視線が外れてから鳴るまで（秒）</label><output id="o-faceSec"></output><input type="range" id="faceSec" min="1" max="30" step="1"></div>
+  <div class="set"><label for="vol">音量</label><output id="o-vol"></output><input type="range" id="vol" min="0" max="1" step="0.05"></div>
+  <label class="chk"><input type="checkbox" id="noFaceAlarm"> 顔が映っていない（席を離れた）ときも鳴らす</label>
+  <label class="chk"><input type="checkbox" id="noHandAlarm"> 手が映っていないときも「止まっている」とみなす</label>
+
+  <details><summary>使い方とコツ</summary>
+  <p>1. カメラを机の正面奥に置き、顔と、教材の上の両手が同時に映るようにします（ノートPCなら画面を少し下に傾けるか、外付けカメラを高めの位置に）。</p>
+  <p>2. お子さんに教材を見て書いている普段の姿勢をとってもらい、②を押して3秒じっとしてもらいます。この姿勢からのずれで「正面を向いた」「よそ見した」を判定します。</p>
+  <p>3. ③で見守り開始。誤報が多いときは許容ずれや秒数を大きくしてください。教科書を読むだけの時間は手が止まるので、手の秒数を長めにするか休憩ボタンを使ってください。</p>
+  </details>
+</section>
+</main>
+
+<script type="module">
+import {FilesetResolver,HandLandmarker,FaceLandmarker} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
+{
+const $=id=>document.getElementById(id);
+const video=$('v'),cv=$('c'),ctx=cv.getContext('2d'),stage=$('stage'),msg=$('msg');
+const DEF={handSec:30,handThr:0.12,headDeg:20,gazeThr:0.4,faceSec:5,vol:0.6,noFaceAlarm:true,noHandAlarm:true};
+let S={...DEF};
+try{Object.assign(S,JSON.parse(localStorage.getItem('studyWatch')||'{}'))}catch(e){}
+const fmt={handSec:v=>v+'秒',handThr:v=>(+v).toFixed(2),headDeg:v=>v+'°',gazeThr:v=>(+v).toFixed(2),faceSec:v=>v+'秒',vol:v=>Math.round(v*100)+'%'};
+for(const k of Object.keys(DEF)){
+  const el=$(k);
+  if(el.type==='checkbox'){el.checked=!!S[k];el.onchange=()=>{S[k]=el.checked;save()}}
+  else{el.value=S[k];$('o-'+k).textContent=fmt[k](S[k]);el.oninput=()=>{S[k]=+el.value;$('o-'+k).textContent=fmt[k](S[k]);save()}}
+}
+function save(){try{localStorage.setItem('studyWatch',JSON.stringify(S))}catch(e){}}
+
+let hand,face,stream,phase='off',base=null,lastRun=0,raf;
+let prevHands=null,prevT=0,motion=0,lastActive=0,since={},alarmOn=false,alarmKeys='';
+let focusMs=0,count=0,pauseUntil=0,lastTick=0,audio,wake;
+
+async function listCams(){
+  try{const ds=(await navigator.mediaDevices.enumerateDevices()).filter(d=>d.kind==='videoinput');
+    const sel=$('camSel'),cur=sel.value;
+    sel.innerHTML='<option value="">カメラ（既定）</option>'+ds.map((d,i)=>`<option value="${d.deviceId.replace(/"/g,'')}">${(d.label||'カメラ'+(i+1)).replace(/[<&"]/g,'')}</option>`).join('');
+    sel.value=cur;}catch(e){}
+}
+async function loadModels(){
+  msg.textContent='AIモデルを読み込み中…';
+  const fs=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  const mk=async(cls,path,extra,delegate)=>cls.createFromOptions(fs,{baseOptions:{modelAssetPath:path,delegate},runningMode:'VIDEO',...extra});
+  const H='https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
+  const F='https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task';
+  const hx={numHands:2},fx={numFaces:1,outputFaceBlendshapes:true,outputFacialTransformationMatrixes:true};
+  try{hand=await mk(HandLandmarker,H,hx,'GPU');face=await mk(FaceLandmarker,F,fx,'GPU')}
+  catch(e){hand=await mk(HandLandmarker,H,hx,'CPU');face=await mk(FaceLandmarker,F,fx,'CPU')}
+}
+async function startCam(){
+  if(stream)stream.getTracks().forEach(t=>t.stop());
+  const id=$('camSel').value;
+  stream=await navigator.mediaDevices.getUserMedia({video:id?{deviceId:{exact:id},width:640,height:480}:{facingMode:'user',width:640,height:480},audio:false});
+  video.srcObject=stream;await video.play();
+  cv.width=video.videoWidth;cv.height=video.videoHeight;
+}
+$('bStart').onclick=async()=>{
+  if(!navigator.mediaDevices){msg.textContent='このページはカメラを使えない場所で開かれています。https:// で始まるアドレスで開いてください。';return}
+  $('bStart').disabled=true;
+  try{
+    audio=audio||new AudioContext();audio.resume();
+    if(!hand)await loadModels();
+    await startCam();await listCams();
+    phase='cam';$('bCalib').disabled=false;
+    msg.textContent='お子さんに普段の勉強姿勢（教材を見て書いている姿勢）をとってもらい、②を押してください。';
+    cancelAnimationFrame(raf);loop();
+  }catch(e){msg.textContent='開始できませんでした：'+(e.name==='NotAllowedError'?'カメラの使用が許可されていません。アドレスバーのカメラアイコンから許可してください。':e.message)}
+  $('bStart').disabled=false;$('bStart').textContent='カメラ再開';
+};
+$('camSel').onchange=()=>{if(phase!=='off')startCam().catch(e=>msg.textContent=e.message)};
+
+let calib=null;
+$('bCalib').onclick=()=>{calib={t0:performance.now(),s:[]};$('bCalib').disabled=true;msg.textContent='記録中… 3秒間その姿勢のままでいてください';};
+$('bRun').onclick=async()=>{
+  if(phase==='run'){phase='cam';stopAlarm();$('bRun').textContent='③ 見守り開始';$('bPause').disabled=true;addLog('見守り終了');try{wake&&wake.release()}catch(e){}return}
+  phase='run';audio&&audio.resume();lastActive=performance.now();since={};pauseUntil=0;lastTick=performance.now();
+  $('bRun').textContent='見守り終了';$('bPause').disabled=false;addLog('見守り開始');msg.textContent='見守り中';
+  try{wake=await navigator.wakeLock.request('screen')}catch(e){}
+};
+$('bPause').onclick=()=>{
+  if(pauseUntil>performance.now()){pauseUntil=0;$('bPause').textContent='5分休憩';addLog('休憩終了');lastActive=performance.now();since={};return}
+  pauseUntil=performance.now()+300000;stopAlarm();$('bPause').textContent='休憩をやめる';addLog('5分休憩');
+};
+
+function loop(){
+  raf=requestAnimationFrame(loop);
+  const t=performance.now();
+  if(video.readyState<2||t-lastRun<66)return;
+  lastRun=t;
+  const hr=hand.detectForVideo(video,t),fr=face.detectForVideo(video,t);
+  step(hr,fr,t);
+}
+function handMotion(hs,t){
+  const dt=Math.max((t-prevT)/1000,0.03);prevT=t;
+  if(!hs.length){prevHands=null;return 0}
+  let best=0;
+  for(const lm of hs){
+    const sc=Math.hypot(lm[0].x-lm[9].x,lm[0].y-lm[9].y)||0.1;
+    if(prevHands){
+      let p=null,md=1e9;for(const q of prevHands){const d=Math.hypot(q[0].x-lm[0].x,q[0].y-lm[0].y);if(d<md){md=d;p=q}}
+      if(p&&md<sc*3){let d=0;for(const k of [0,4,8,12])d+=Math.hypot(lm[k].x-p[k].x,lm[k].y-p[k].y);best=Math.max(best,d/4/sc/dt)}
+    }
+  }
+  prevHands=hs.map(h=>h.map(q=>({x:q.x,y:q.y})));
+  return best;
+}
+function facePose(fr){
+  if(!fr.faceLandmarks.length)return null;
+  const m=fr.facialTransformationMatrixes[0].data,fx=m[8],fy=m[9],fz=m[10];
+  const b={};for(const c of fr.faceBlendshapes[0].categories)b[c.categoryName]=c.score;
+  return{
+    yaw:Math.atan2(fx,fz)*180/Math.PI,
+    pitch:Math.atan2(-fy,Math.hypot(fx,fz))*180/Math.PI,
+    gv:(b.eyeLookDownLeft+b.eyeLookDownRight-b.eyeLookUpLeft-b.eyeLookUpRight)/2,
+    gh:(b.eyeLookOutLeft-b.eyeLookInLeft-b.eyeLookOutRight+b.eyeLookInRight)/2
+  };
+}
+function hold(key,cond,t){if(cond){since[key]??=t;return t-since[key]}since[key]=null;return 0}
+
+function step(hr,fr,t){
+  draw(hr,fr);
+  const hs=hr.landmarks||[];
+  const raw=handMotion(hs,t);motion=motion*0.6+raw*0.4;
+  const P=facePose(fr);
+  if(calib){
+    if(P)calib.s.push(P);
+    if(t-calib.t0>3000){
+      if(calib.s.length<10){msg.textContent='顔がうまく映りませんでした。カメラの位置を調整して、もう一度②を押してください。'}
+      else{const avg=k=>calib.s.reduce((a,p)=>a+p[k],0)/calib.s.length;
+        base={yaw:avg('yaw'),pitch:avg('pitch'),gv:avg('gv'),gh:avg('gh')};
+        $('bRun').disabled=false;msg.textContent='勉強姿勢を記録しました。③で見守りを始めます。';}
+      calib=null;$('bCalib').disabled=false;
+    }
+  }
+  const run=phase==='run'&&t>=pauseUntil;
+  if(pauseUntil&&t>=pauseUntil){pauseUntil=0;$('bPause').textContent='5分休憩';addLog('休憩終了');lastActive=t;since={}}
+  // 手
+  const handsSeen=hs.length>0;
+  if(motion>S.handThr||(!handsSeen&&!S.noHandAlarm)||!run)lastActive=t;
+  const idle=(t-lastActive)/1000;
+  const handNG=idle>=S.handSec;
+  setStat('stHand',handNG?'ng':idle>S.handSec*0.5?'warn':'ok',
+    handNG?'手が止まっています':handsSeen?(motion>S.handThr?'動いています':'止まっています'):'手が映っていません',
+    `動き ${motion.toFixed(2)} / 停止 ${Math.floor(idle)}秒`);
+  // 顔の向き・視線
+  let headNG=false,gazeNG=false,noFaceNG=false;
+  if(P&&base){
+    const dp=P.pitch-base.pitch,dy=P.yaw-base.yaw,dev=Math.max(Math.abs(dp),Math.abs(dy));
+    const off=dev>S.headDeg;
+    const h1=hold('head',off&&run,t);headNG=h1>=S.faceSec*1000;
+    const why=!off?'教材の方を向いています':dp<-S.headDeg?'顔が上がっています（正面を向いた）':Math.abs(dy)>S.headDeg?'横を向いています':'顔の向きがずれています';
+    setStat('stHead',headNG?'ng':off?'warn':'ok',why,`上下 ${dp.toFixed(0)}° 左右 ${dy.toFixed(0)}°`);
+    const gd=Math.hypot(P.gv-base.gv,P.gh-base.gh),goff=gd>S.gazeThr;
+    const h2=hold('gaze',goff&&run,t);gazeNG=h2>=S.faceSec*1000;
+    setStat('stGaze',gazeNG?'ng':goff?'warn':'ok',goff?'教材以外を見ています':'教材を見ています',`ずれ ${gd.toFixed(2)}`);
+  }else{
+    hold('head',false,t);hold('gaze',false,t);
+    setStat('stHead','',base?'—':'②で姿勢を記録してください','');
+    setStat('stGaze','',base?'—':'②で姿勢を記録してください','');
+  }
+  const h3=hold('noface',!P&&run,t);noFaceNG=S.noFaceAlarm&&h3>=S.faceSec*1000;
+  setStat('stFace',P?'ok':noFaceNG?'ng':'warn',P?'映っています':'顔が映っていません',P?'':`${Math.floor(h3/1000)}秒`);
+  // アラーム
+  const reasons=[handNG&&'手が止まっている',headNG&&'顔の向き',gazeNG&&'よそ見',noFaceNG&&'顔が映っていない'].filter(Boolean);
+  if(run&&reasons.length){
+    const k=reasons.join('・');
+    if(!alarmOn){count++;$('sCount').textContent=count;addLog('アラーム：'+k)}
+    else if(k!==alarmKeys)addLog('アラーム：'+k);
+    alarmOn=true;alarmKeys=k;$('banner').textContent='勉強にもどろう！（'+k+'）';stage.classList.add('alarm');
+  }else{
+    if(alarmOn)addLog('復帰');
+    stopAlarm();
+  }
+  if(run&&!alarmOn)focusMs+=t-lastTick;
+  lastTick=t;
+  const s=Math.floor(focusMs/1000);$('sFocus').textContent=`${Math.floor(s/3600)?Math.floor(s/3600)+':':''}${String(Math.floor(s/60)%60).padStart(Math.floor(s/3600)?2:1,'0')}:${String(s%60).padStart(2,'0')}`;
+}
+function stopAlarm(){alarmOn=false;alarmKeys='';stage.classList.remove('alarm')}
+function setStat(id,cls,why,val){const e=$(id);e.className='stat'+(cls?' s-'+cls:'');e.querySelector('.why').textContent=why;e.querySelector('.val').textContent=val}
+function addLog(s){const d=new Date(),li=document.createElement('li');li.textContent=`${d.getHours()}:${String(d.getMinutes()).padStart(2,'0')}:${String(d.getSeconds()).padStart(2,'0')}　${s}`;$('log').prepend(li)}
+setInterval(()=>{
+  if(!alarmOn||!audio||S.vol<=0)return;
+  const o=audio.createOscillator(),g=audio.createGain(),n=audio.currentTime;
+  o.type='square';o.frequency.value=880;g.gain.setValueAtTime(0,n);g.gain.linearRampToValueAtTime(S.vol*0.3,n+0.02);g.gain.linearRampToValueAtTime(0,n+0.3);
+  o.connect(g).connect(audio.destination);o.start(n);o.stop(n+0.32);
+},600);
+function draw(hr,fr){
+  ctx.clearRect(0,0,cv.width,cv.height);
+  const W=cv.width,H=cv.height;
+  ctx.fillStyle='#22d3ee';
+  for(const lm of hr.landmarks||[])for(const p of lm){ctx.beginPath();ctx.arc(p.x*W,p.y*H,3,0,7);ctx.fill()}
+  for(const lm of fr.faceLandmarks||[]){
+    let x0=1,y0=1,x1=0,y1=0;for(const p of lm){x0=Math.min(x0,p.x);y0=Math.min(y0,p.y);x1=Math.max(x1,p.x);y1=Math.max(y1,p.y)}
+    ctx.strokeStyle='#a3e635';ctx.lineWidth=2;ctx.strokeRect(x0*W,y0*H,(x1-x0)*W,(y1-y0)*H);
+    ctx.fillStyle='#facc15';for(const k of [468,473])if(lm[k]){ctx.beginPath();ctx.arc(lm[k].x*W,lm[k].y*H,3,0,7);ctx.fill()}
+  }
+}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&phase==='run'){navigator.wakeLock?.request('screen').then(w=>wake=w).catch(()=>{})}});
+}
+</script>
+</body>
+</html>
